@@ -49,9 +49,6 @@ uv.lock
 /models/
 node_modules
 
-# frame-loop: its record and work folder, and this machine's settings
+# This machine's Claude settings and frame-loop files
 .claude/settings.local.json
-.frame-loop/*
-!.frame-loop/frame0.json
-!.frame-loop/rules.json
-!.frame-loop/tree/
+.frame-loop/
