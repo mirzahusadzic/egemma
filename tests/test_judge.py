@@ -25,7 +25,15 @@ from src.models.summarization import (
 )
 from src.server import app, get_api_key
 from src.util.rate_limiter import _client_last_request_time
-from tests.gemma_double import CONTROL, controls, gemma, read, tokenize
+from tests.gemma_double import (
+    CONTROL,
+    controls,
+    gemma,
+    past_the_window,
+    read,
+    steps,
+    tokenize,
+)
 
 SCHEMA = {
     "type": "object",
@@ -275,6 +283,24 @@ def test_the_thoughts_marks_go_back_as_text():
     wrapper.judge("Decide.", "A request.", SCHEMA, reasoning=True)
     answer = wrapper.model.create_completion.call_args_list[1]
     assert controls(answer.kwargs["prompt"]).count("<turn|>") == 2
+
+
+@pytest.mark.parametrize("reasoning", [False, True])
+def test_a_start_the_window_layers_dropped_is_read_again(monkeypatch, reasoning):
+    wrapper = _loaded()
+    past_the_window(wrapper.model, monkeypatch, oldest=1800)
+    wrapper.judge(
+        "Label it.", "x", SCHEMA, reasoning=reasoning, max_reasoning_tokens=64
+    )
+    calls = 2 if reasoning else 1
+    assert steps(wrapper.model) == ["reset", "create_completion"] * calls
+
+
+def test_a_start_the_window_layers_still_hold_is_reused(monkeypatch):
+    wrapper = _loaded()
+    past_the_window(wrapper.model, monkeypatch, oldest=0)
+    wrapper.judge("Label it.", "x", SCHEMA, reasoning=True, max_reasoning_tokens=64)
+    assert steps(wrapper.model) == ["create_completion"] * 2
 
 
 def test_judge_without_reasoning_never_thinks():

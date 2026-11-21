@@ -6,6 +6,7 @@ import re
 import threading
 from typing import Any, NamedTuple
 
+import llama_cpp
 from huggingface_hub import hf_hub_download
 from llama_cpp import Llama, StoppingCriteriaList
 from llama_cpp.llama_chat_format import Jinja2ChatFormatter
@@ -169,6 +170,31 @@ class SummarizationModelWrapper:
             rendered.encode("utf-8"), add_bos=False, special=True
         )
 
+    def _complete(self, prompt: list[int], **options) -> dict:
+        """A completion of `prompt` from a cache that holds what it reuses.
+
+        llama-cpp-python keeps the start `prompt` shares with the sequence
+        before and reads only the rest. Gemma's sliding-window layers hold
+        just their last window of positions (`swa_full=False`), so once a
+        sequence has run past it, that start is gone from those layers, and
+        every later call sharing it would run without it. Then the cache is
+        cleared and the prompt read whole. Called under the inference lock."""
+        model = self.model
+        kept = 0
+        for cached, token in zip(model._input_ids, prompt, strict=False):
+            if cached != token:
+                break
+            kept += 1
+        # A prompt held whole is still read again from its last token.
+        kept = min(kept, len(prompt) - 1)
+        if kept > 0:
+            oldest = llama_cpp.llama_memory_seq_pos_min(
+                llama_cpp.llama_get_memory(model.ctx), 0
+            )
+            if oldest > max(0, kept - llama_cpp.llama_model_n_swa(model.model)):
+                model.reset()
+        return model.create_completion(prompt=prompt, **options)
+
     def summarize(
         self,
         content: str,
@@ -221,8 +247,8 @@ class SummarizationModelWrapper:
                     f"the summary up to {final_max_tokens}; the context holds "
                     f"{context}. Split the file, or raise SUMMARY_N_CTX."
                 )
-            response = self.model.create_completion(
-                prompt=self._prompt(messages),
+            response = self._complete(
+                self._prompt(messages),
                 temperature=final_temperature,
                 max_tokens=final_max_tokens,
             )
@@ -296,8 +322,8 @@ class SummarizationModelWrapper:
                     final_temperature,
                 )
             else:
-                response = self.model.create_completion(
-                    prompt=self._prompt(messages),
+                response = self._complete(
+                    self._prompt(messages),
                     temperature=final_temperature,
                     max_tokens=final_max_tokens,
                     grammar=grammar,
@@ -369,8 +395,8 @@ class SummarizationModelWrapper:
         def closed(tokens, logits) -> bool:
             return len(tokens) > 0 and int(tokens[-1]) == close
 
-        thinking = model.create_completion(
-            prompt=prompt,
+        thinking = self._complete(
+            prompt,
             max_tokens=max_reasoning_tokens,
             temperature=temperature,
             stopping_criteria=StoppingCriteriaList([closed]),
@@ -380,8 +406,8 @@ class SummarizationModelWrapper:
         usage = thinking.get("usage") or {}
         # The thought goes back as text, as the caller's messages do, and is
         # closed as the template closes one.
-        answer = model.create_completion(
-            prompt=prompt
+        answer = self._complete(
+            prompt
             + model.tokenize(thought.encode("utf-8"), add_bos=False)
             + marks(f"\n{_THOUGHT_CLOSE}"),
             max_tokens=max_tokens,

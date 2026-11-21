@@ -66,3 +66,22 @@ def gemma(text="", finish_reason="stop", n_ctx=100_000, usage=None) -> MagicMock
         **({"usage": usage} if usage else {}),
     }
     return model
+
+
+def past_the_window(model: MagicMock, monkeypatch, oldest: int) -> None:
+    """The cache as a call of 3,000 tokens left it, its start shared with the
+    next prompt; `oldest` is the first position Gemma's window layers still
+    hold, with a window of 1,024."""
+    import src.models.summarization as summarization
+
+    model._input_ids = tokenize(b"<bos><|turn>system\n", special=True) + [999] * 3000
+    bindings = summarization.llama_cpp
+    monkeypatch.setattr(bindings, "llama_get_memory", lambda ctx: ctx)
+    monkeypatch.setattr(bindings, "llama_memory_seq_pos_min", lambda mem, seq: oldest)
+    monkeypatch.setattr(bindings, "llama_model_n_swa", lambda model: 1024)
+
+
+def steps(model: MagicMock) -> list[str]:
+    """The cache resets and completions, in the order they were asked for."""
+    kept = ("reset", "create_completion")
+    return [name for name, _, _ in model.mock_calls if name in kept]

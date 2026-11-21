@@ -11,7 +11,7 @@ from src.models.summarization import (
     SummaryInputTooLong,
 )
 from src.routers.summarize import language_of
-from tests.gemma_double import controls, gemma, read
+from tests.gemma_double import controls, gemma, past_the_window, read, steps
 
 
 def _loaded(content="A summary.", finish_reason="stop", n_ctx=100_000):
@@ -87,6 +87,13 @@ def test_a_files_marks_are_read_as_text_not_as_turns():
     prompt = wrapper.model.create_completion.call_args.kwargs["prompt"]
     assert controls(prompt).count("<turn|>") == 2
     assert forged in read(prompt)
+
+
+def test_a_summary_after_a_long_call_reads_its_prompt_whole(monkeypatch):
+    wrapper = _loaded()
+    past_the_window(wrapper.model, monkeypatch, oldest=1800)
+    wrapper.summarize("def f(): pass", language="Python")
+    assert steps(wrapper.model) == ["reset", "create_completion"]
 
 
 def test_input_that_leaves_no_room_for_the_summary_is_refused():
