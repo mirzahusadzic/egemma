@@ -341,9 +341,14 @@ in it, such as `<turn|>`, is not a control token.
 
 The language comes from the file name: `.md`, `.markdown`, `.mkd` and `.mdx` are
 Markdown and use the `docs/` personas; `.log` files, rotated ones such as
-`app.log.1` included, are logs and are condensed first (repeated lines collapsed
-where they first occur, in order); other extensions name a language or default to
-"code".
+`app.log.1` included, are logs and are condensed first; other extensions name a
+language or default to "code".
+
+A log line that repeats five times or more is collapsed where it first occurs
+into a count and, for stamped lines, their time range; the log stays in order.
+Lines repeat when they differ only in timestamps, ids, times, durations, decimals
+and numbers of four or more digits. Levels, status codes, small numbers and
+addresses keep lines apart, and colour codes are dropped.
 
 | Form parameter | Default | Description |
 | --- | --- | --- |

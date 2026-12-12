@@ -182,3 +182,89 @@ def test_condense_log_keeps_levels_apart():
         "[INFO] disk full",
         "[ERROR] disk full",
     ]
+
+
+def test_condense_log_collapses_glog_lines_with_their_time_range():
+    log_content = "\n".join(
+        f"W0101 08:00:0{k}.12345{k}    4242 cache.go:51] cache slow" for k in range(5)
+    )
+    assert condense_log(log_content, repetition_threshold=5).split("\n") == [
+        "(Repeated 5 times between W0101 08:00:00.123450    4242 and "
+        "W0101 08:00:04.123454    4242)",
+        "W0101 08:00:00.123450    4242 cache.go:51] cache slow",
+    ]
+
+
+def test_condense_log_collapses_syslog_lines():
+    log_content = "\n".join(f"Jan  2 08:00:0{k} host cron: tick" for k in range(5))
+    assert condense_log(log_content, repetition_threshold=5).split("\n") == [
+        "(Repeated 5 times between Jan  2 08:00:00 and Jan  2 08:00:04)",
+        "Jan  2 08:00:00 host cron: tick",
+    ]
+
+
+def test_condense_log_collapses_lines_differing_only_in_ids_and_durations():
+    log_content = "\n".join(
+        f"[2026-01-01 08:00:0{k}] job 9f8e7d6c{k}b0 of run {48100 + k} done in 1.{k}s"
+        for k in range(5)
+    )
+    assert condense_log(log_content, repetition_threshold=5).split("\n") == [
+        "(Repeated 5 times, varying in ids and numbers between 2026-01-01 08:00:00 "
+        "and 2026-01-01 08:00:04)",
+        "[2026-01-01 08:00:00] job 9f8e7d6c0b0 of run 48100 done in 1.0s",
+    ]
+
+
+def test_condense_log_keeps_small_numbers_and_addresses_apart():
+    """A status code, a small count or an address is never folded into another."""
+    codes = [f"GET /health {code} in {k}ms" for k, code in enumerate([200] * 4 + [503])]
+    counts = [f"got {n} of 3 replicas" for n in (3, 3, 3, 3, 2)]
+    hosts = [f"dial 10.0.0.{n}:443" for n in range(1, 6)]
+    log_content = "\n".join(codes + counts + hosts)
+    assert condense_log(log_content, repetition_threshold=4).split("\n") == [
+        "(Repeated 4 times, varying in ids and numbers)",
+        "GET /health 200 in 0ms",
+        "GET /health 503 in 4ms",
+        "(Repeated 4 times)",
+        "got 3 of 3 replicas",
+        "got 2 of 3 replicas",
+        *hosts,
+    ]
+
+
+def test_condense_log_drops_colour_codes():
+    coloured = ["\x1b[32mok\x1b(B\x1b[m step"] * 5 + ["\x1b[31mfailed\x1b[0m step"]
+    log_content = "\n".join(coloured)
+    assert condense_log(log_content, repetition_threshold=5).split("\n") == [
+        "(Repeated 5 times)",
+        "ok step",
+        "failed step",
+    ]
+
+
+def test_condense_log_keeps_glog_levels_apart():
+    """glog's level letter leads its stamp, and keeps lines apart as levels do."""
+    call = "4242 retry.go:9] dial failed"
+    warnings = [f"W0101 08:00:0{k}.000000    {call}" for k in range(4)]
+    error = f"E0101 08:00:05.000000    {call}"
+    log_content = "\n".join([*warnings, error])
+    assert condense_log(log_content, repetition_threshold=4).split("\n") == [
+        "(Repeated 4 times between W0101 08:00:00.000000    4242 and "
+        "W0101 08:00:03.000000    4242)",
+        warnings[0],
+        error,
+    ]
+
+
+def test_condense_log_keeps_short_hex_codes_apart():
+    """A hex code of up to three digits keeps lines apart; a longer one varies."""
+    exits = ["child exited 0x0"] * 4 + ["child exited 0x1"]
+    maps = [f"mapped at 0x7f{k}a3c00" for k in range(4)]
+    log_content = "\n".join(exits + maps)
+    assert condense_log(log_content, repetition_threshold=4).split("\n") == [
+        "(Repeated 4 times)",
+        "child exited 0x0",
+        "child exited 0x1",
+        "(Repeated 4 times, varying in ids and numbers)",
+        "mapped at 0x7f0a3c00",
+    ]
